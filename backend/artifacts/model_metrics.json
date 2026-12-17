@@ -1,0 +1,122 @@
+{
+  "best_model": "Gradient Boosting",
+  "target_positive_rate": 0.1674,
+  "target_positive_count": 39,
+  "total_transformers": 233,
+  "cv_folds": 5,
+  "models": [
+    {
+      "model": "Gradient Boosting",
+      "roc_auc": 0.9803,
+      "pr_auc": 0.9356,
+      "f1": 0.8235,
+      "precision": 0.9655,
+      "recall": 0.7179,
+      "brier_score": 0.0382
+    },
+    {
+      "model": "Random Forest",
+      "roc_auc": 0.9787,
+      "pr_auc": 0.9276,
+      "f1": 0.8108,
+      "precision": 0.8571,
+      "recall": 0.7692,
+      "brier_score": 0.0464
+    },
+    {
+      "model": "Logistic Regression",
+      "roc_auc": 0.9666,
+      "pr_auc": 0.9178,
+      "f1": 0.8354,
+      "precision": 0.825,
+      "recall": 0.8462,
+      "brier_score": 0.047
+    }
+  ],
+  "feature_importances": [
+    {
+      "feature": "loading_stress_index",
+      "importance": 0.5459
+    },
+    {
+      "feature": "zone_risk_prior",
+      "importance": 0.1042
+    },
+    {
+      "feature": "total_events_log",
+      "importance": 0.0897
+    },
+    {
+      "feature": "days_since_last_event",
+      "importance": 0.0534
+    },
+    {
+      "feature": "nlp_tyco_box_cnt",
+      "importance": 0.0463
+    },
+    {
+      "feature": "part_breather_cnt",
+      "importance": 0.0346
+    },
+    {
+      "feature": "nlp_oil_issue_cnt",
+      "importance": 0.0279
+    },
+    {
+      "feature": "part_silica_gel_cnt",
+      "importance": 0.0215
+    },
+    {
+      "feature": "active_span_days",
+      "importance": 0.0211
+    },
+    {
+      "feature": "mean_repair_days",
+      "importance": 0.0174
+    },
+    {
+      "feature": "nlp_dss_work_cnt",
+      "importance": 0.0122
+    },
+    {
+      "feature": "kva_rating",
+      "importance": 0.007
+    },
+    {
+      "feature": "nlp_dt_work_cnt",
+      "importance": 0.0067
+    },
+    {
+      "feature": "max_repair_days",
+      "importance": 0.0051
+    },
+    {
+      "feature": "recent_90d_events",
+      "importance": 0.0042
+    },
+    {
+      "feature": "unresolved_non_pm_count",
+      "importance": 0.0022
+    },
+    {
+      "feature": "is_small_kva_63_100",
+      "importance": 0.0004
+    },
+    {
+      "feature": "nlp_temp_install_cnt",
+      "importance": 0.0
+    },
+    {
+      "feature": "has_preventive_pm",
+      "importance": 0.0
+    },
+    {
+      "feature": "preventive_count",
+      "importance": 0.0
+    },
+    {
+      "feature": "nlp_cable_issue_cnt",
+      "importance": 0.0
+    }
+  ]
+}

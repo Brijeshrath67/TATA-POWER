@@ -1,0 +1,261 @@
+{
+  "total_records": 283,
+  "total_transformers": 233,
+  "date_range": {
+    "start": "2025-06-10",
+    "end": "2026-03-26"
+  },
+  "notification_type_counts": {
+    "Corrective Maintenance": 141,
+    "Preventive Maintenance": 130,
+    "Breakdown Maintenance": 12
+  },
+  "parts_serviced_counts": {
+    "TRANSFORMER": 120,
+    "TRANSFORMER OIL": 9,
+    "BREATHER": 8,
+    "SILICA GEL": 6,
+    "BUCHHOLTZ RELAY": 1
+  },
+  "kva_distribution": [
+    {
+      "kva_rating": 63.0,
+      "transformers": 6,
+      "breakdowns": 6,
+      "corrective": 3
+    },
+    {
+      "kva_rating": 100.0,
+      "transformers": 28,
+      "breakdowns": 4,
+      "corrective": 25
+    },
+    {
+      "kva_rating": 200.0,
+      "transformers": 1,
+      "breakdowns": 0,
+      "corrective": 1
+    },
+    {
+      "kva_rating": 250.0,
+      "transformers": 115,
+      "breakdowns": 1,
+      "corrective": 72
+    },
+    {
+      "kva_rating": 315.0,
+      "transformers": 1,
+      "breakdowns": 0,
+      "corrective": 0
+    },
+    {
+      "kva_rating": 500.0,
+      "transformers": 63,
+      "breakdowns": 1,
+      "corrective": 39
+    },
+    {
+      "kva_rating": 630.0,
+      "transformers": 18,
+      "breakdowns": 0,
+      "corrective": 1
+    },
+    {
+      "kva_rating": 1000.0,
+      "transformers": 1,
+      "breakdowns": 0,
+      "corrective": 0
+    }
+  ],
+  "zone_summary": [
+    {
+      "zone": "BCDD1 DLT",
+      "transformers": 50,
+      "breakdowns": 5,
+      "corrective": 65,
+      "preventive": 14
+    },
+    {
+      "zone": "BCDD1 PH-2",
+      "transformers": 41,
+      "breakdowns": 4,
+      "corrective": 29,
+      "preventive": 19
+    },
+    {
+      "zone": "BCDD1 UNIT-3",
+      "transformers": 23,
+      "breakdowns": 0,
+      "corrective": 7,
+      "preventive": 16
+    },
+    {
+      "zone": "BCDD1 U9G",
+      "transformers": 21,
+      "breakdowns": 1,
+      "corrective": 17,
+      "preventive": 5
+    },
+    {
+      "zone": "BCDD1 UN6",
+      "transformers": 17,
+      "breakdowns": 0,
+      "corrective": 0,
+      "preventive": 17
+    },
+    {
+      "zone": "BCDD1 UN1",
+      "transformers": 14,
+      "breakdowns": 1,
+      "corrective": 0,
+      "preventive": 14
+    },
+    {
+      "zone": "BCDD1 BRC",
+      "transformers": 13,
+      "breakdowns": 0,
+      "corrective": 9,
+      "preventive": 4
+    },
+    {
+      "zone": "BCDD1 SDN",
+      "transformers": 13,
+      "breakdowns": 0,
+      "corrective": 1,
+      "preventive": 12
+    },
+    {
+      "zone": "BCDD1 UN2",
+      "transformers": 13,
+      "breakdowns": 0,
+      "corrective": 7,
+      "preventive": 6
+    },
+    {
+      "zone": "BCDD1 U9F",
+      "transformers": 11,
+      "breakdowns": 1,
+      "corrective": 6,
+      "preventive": 6
+    },
+    {
+      "zone": "BCDD1 UN4",
+      "transformers": 8,
+      "breakdowns": 0,
+      "corrective": 0,
+      "preventive": 8
+    },
+    {
+      "zone": "BCDD1 U9R",
+      "transformers": 7,
+      "breakdowns": 0,
+      "corrective": 0,
+      "preventive": 7
+    },
+    {
+      "zone": "UN6 SEC",
+      "transformers": 2,
+      "breakdowns": 0,
+      "corrective": 0,
+      "preventive": 2
+    }
+  ],
+  "monthly_events": [
+    {
+      "month": "2025-06",
+      "Breakdown Maintenance": 0,
+      "Corrective Maintenance": 2,
+      "Preventive Maintenance": 0
+    },
+    {
+      "month": "2025-10",
+      "Breakdown Maintenance": 1,
+      "Corrective Maintenance": 1,
+      "Preventive Maintenance": 0
+    },
+    {
+      "month": "2025-11",
+      "Breakdown Maintenance": 0,
+      "Corrective Maintenance": 50,
+      "Preventive Maintenance": 0
+    },
+    {
+      "month": "2025-12",
+      "Breakdown Maintenance": 2,
+      "Corrective Maintenance": 19,
+      "Preventive Maintenance": 66
+    },
+    {
+      "month": "2026-01",
+      "Breakdown Maintenance": 1,
+      "Corrective Maintenance": 26,
+      "Preventive Maintenance": 64
+    },
+    {
+      "month": "2026-02",
+      "Breakdown Maintenance": 2,
+      "Corrective Maintenance": 39,
+      "Preventive Maintenance": 0
+    },
+    {
+      "month": "2026-03",
+      "Breakdown Maintenance": 6,
+      "Corrective Maintenance": 4,
+      "Preventive Maintenance": 0
+    }
+  ],
+  "top_fault_tags": [
+    {
+      "fault": "Unscheduled Corrective Maintenance",
+      "count": 90
+    },
+    {
+      "fault": "Tyco Box / Termination Issue",
+      "count": 25
+    },
+    {
+      "fault": "Reported DTR / Transformer Failure",
+      "count": 10
+    },
+    {
+      "fault": "Transformer Oil Serviced",
+      "count": 9
+    },
+    {
+      "fault": "Breather Assembly Serviced",
+      "count": 8
+    },
+    {
+      "fault": "Silica Gel Replaced (Moisture Ingress Risk)",
+      "count": 6
+    },
+    {
+      "fault": "Emergency Transformer Replacement",
+      "count": 3
+    },
+    {
+      "fault": "Transformer Oil Top-Up / Low Oil Level",
+      "count": 3
+    },
+    {
+      "fault": "Temporary Power / Ad-hoc Installation",
+      "count": 3
+    },
+    {
+      "fault": "Transformer Dismantled / Decommissioned",
+      "count": 2
+    },
+    {
+      "fault": "Burnt Winding / Core Failure",
+      "count": 2
+    },
+    {
+      "fault": "HT/LT Cable Fault or Replacement",
+      "count": 1
+    },
+    {
+      "fault": "Buchholz Relay Triggered / Serviced (Internal Gas/Arcing)",
+      "count": 1
+    }
+  ]
+}

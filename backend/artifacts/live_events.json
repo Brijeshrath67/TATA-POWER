@@ -1,0 +1,32 @@
+[
+  {
+    "transformer_id": "DTR-053",
+    "functional_location_text": null,
+    "kva_rating": 250.0,
+    "notification_type": "Breakdown Maintenance",
+    "technician_note": "Oil topup and tyco box overheating observed during feeder check",
+    "parts_serviced": "SILICA GEL",
+    "repair_days": 1.0,
+    "date": "2026-12-17"
+  },
+  {
+    "transformer_id": "DTR-060",
+    "functional_location_text": null,
+    "kva_rating": 250.0,
+    "notification_type": "Breakdown Maintenance",
+    "technician_note": "Oil topup and tyco box overheating observed during feeder check",
+    "parts_serviced": "SILICA GEL",
+    "repair_days": 1.0,
+    "date": "2026-12-17"
+  },
+  {
+    "transformer_id": "DTR-065",
+    "functional_location_text": null,
+    "kva_rating": 250.0,
+    "notification_type": "Breakdown Maintenance",
+    "technician_note": "Oil topup and tyco box overheating observed during feeder check",
+    "parts_serviced": "TRANSFORMER",
+    "repair_days": 1.0,
+    "date": "2026-12-17"
+  }
+]
