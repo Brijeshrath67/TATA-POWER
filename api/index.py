@@ -1,4 +1,4 @@
-"""Lightweight Vercel Serverless FastAPI entrypoint for Tata Power Predictive Maintenance."""
+"""Zero-dependency Python 3.12 Serverless handler for Tata Power Predictive Maintenance on Vercel."""
 
 from __future__ import annotations
 
@@ -9,13 +9,10 @@ import math
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Optional
-
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from urllib.parse import parse_qs, urlparse
 
 from backend.recommendations import build_explanation_and_actions
 
@@ -55,19 +52,6 @@ FAULT_TAG_LABELS: dict[str, str] = {
     "part_buchholz": "Buchholz Relay Triggered / Serviced (Internal Gas/Arcing)",
 }
 
-app = FastAPI(
-    title="Tata Power — Predictive Maintenance API",
-    version="1.1.0",
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 
 class State:
     predictions: list[dict[str, Any]] = []
@@ -87,7 +71,6 @@ def _sigmoid(z: float) -> float:
 
 
 def _predict_prob_90d(row_dict: dict[str, Any]) -> float:
-    """Lightweight calibrated probability estimator matching the trained ML feature weights."""
     z = (
         -2.35
         + 0.75 * float(row_dict.get("is_small_kva_63_100", 0))
@@ -304,313 +287,6 @@ def _ensure_loaded() -> None:
     STATE.loaded = True
 
 
-class PredictRequest(BaseModel):
-    transformer_id: str = Field(default="DTR-NEW")
-    functional_location_text: str = Field(default="BCDD1 DLT SEC NEW SITE")
-    kva_rating: float = Field(default=63.0, ge=10.0, le=2500.0)
-    total_events: int = Field(default=3, ge=1, le=50)
-    breakdown_count: int = Field(default=0, ge=0, le=20)
-    corrective_count: int = Field(default=2, ge=0, le=30)
-    preventive_count: int = Field(default=0, ge=0, le=30)
-    mean_repair_days: float = Field(default=5.0, ge=0.0, le=180.0)
-    max_repair_days: float = Field(default=8.0, ge=0.0, le=180.0)
-    unresolved_non_pm_count: int = Field(default=0, ge=0, le=10)
-    days_since_last_event: int = Field(default=15, ge=0, le=365)
-    recent_90d_events: int = Field(default=2, ge=0, le=20)
-    technician_note: str = Field(default="tyco box heating and oil topup required")
-    parts_serviced: Optional[str] = Field(default="TRANSFORMER OIL")
-
-
-class LiveEventRequest(BaseModel):
-    transformer_id: str = Field(default="DTR-020")
-    functional_location_text: Optional[str] = Field(default=None)
-    kva_rating: float = Field(default=250.0, ge=10.0, le=2500.0)
-    notification_type: str = Field(default="Corrective Maintenance")
-    technician_note: str = Field(default="Urgent oil topup and tyco box overheating observed")
-    parts_serviced: Optional[str] = Field(default="TRANSFORMER OIL")
-    repair_days: float = Field(default=4.0, ge=0.0, le=180.0)
-
-
-@app.get("/api/health")
-def health() -> dict[str, Any]:
-    _ensure_loaded()
-    return {
-        "status": "ok",
-        "service": "tata-power-predictive-maintenance",
-        "last_updated": STATE.last_updated,
-        "live_events_logged": len(STATE.live_events),
-    }
-
-
-@app.post("/api/events")
-def log_live_event(req: LiveEventRequest) -> dict[str, Any]:
-    _ensure_loaded()
-    ev = {
-        "transformer_id": req.transformer_id.strip().upper(),
-        "functional_location_text": req.functional_location_text,
-        "kva_rating": req.kva_rating,
-        "notification_type": req.notification_type,
-        "technician_note": req.technician_note,
-        "parts_serviced": req.parts_serviced,
-        "repair_days": req.repair_days,
-        "date": datetime.now().strftime("%Y-%m-%d"),
-    }
-    STATE.live_events.append(ev)
-    try:
-        target_path = TMP_EVENTS_PATH if os.environ.get("VERCEL") else BASE_EVENTS_PATH
-        with open(target_path, "w", encoding="utf-8") as f:
-            json.dump(STATE.live_events, f, indent=2)
-    except OSError:
-        pass
-
-    updated = _apply_live_event_in_memory(ev)
-    _rerank_predictions()
-    STATE.last_updated = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S")
-    return {
-        "status": "logged",
-        "last_updated": STATE.last_updated,
-        "transformer": STATE.predictions_by_id[updated["transformer_id"]],
-    }
-
-
-@app.get("/api/summary")
-def get_summary() -> dict[str, Any]:
-    _ensure_loaded()
-    total = len(STATE.predictions)
-    counts = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0}
-    for p in STATE.predictions:
-        counts[p["risk_category"]] = counts.get(p["risk_category"], 0) + 1
-
-    pcts = {k: round((v / total) * 100.0, 1) if total else 0.0 for k, v in counts.items()}
-    high_or_critical = counts["Critical"] + counts["High"]
-
-    zone_risk: dict[str, dict[str, Any]] = {}
-    for p in STATE.predictions:
-        z = p["zone"]
-        if z not in zone_risk:
-            zone_risk[z] = {"zone": z, "total": 0, "critical_high": 0, "avg_risk": 0.0, "_sum": 0.0}
-        zone_risk[z]["total"] += 1
-        zone_risk[z]["_sum"] += p["risk_score"]
-        if p["risk_category"] in ("Critical", "High"):
-            zone_risk[z]["critical_high"] += 1
-
-    zone_list = []
-    for z_info in zone_risk.values():
-        z_info["avg_risk"] = round(z_info["_sum"] / z_info["total"], 1)
-        del z_info["_sum"]
-        zone_list.append(z_info)
-    zone_list.sort(key=lambda x: (x["critical_high"], x["avg_risk"]), reverse=True)
-
-    return {
-        "total_transformers": total,
-        "total_records": STATE.eda_summary["total_records"] + len(STATE.live_events),
-        "live_events_logged": len(STATE.live_events),
-        "last_updated": STATE.last_updated,
-        "date_range": STATE.eda_summary["date_range"],
-        "risk_counts": counts,
-        "risk_percentages": pcts,
-        "high_or_critical_count": high_or_critical,
-        "high_or_critical_pct": round((high_or_critical / total) * 100.0, 1) if total else 0.0,
-        "best_model": STATE.model_metrics["best_model"],
-        "best_model_roc_auc": STATE.model_metrics["models"][0]["roc_auc"],
-        "top_risk_transformers": STATE.predictions[:5],
-        "zone_risk_breakdown": zone_list,
-    }
-
-
-@app.get("/api/transformers")
-def list_transformers(
-    risk_category: Optional[str] = Query(default=None),
-    zone: Optional[str] = Query(default=None),
-    search: Optional[str] = Query(default=None),
-    limit: int = Query(default=250, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-) -> dict[str, Any]:
-    _ensure_loaded()
-    items = STATE.predictions
-    if risk_category and risk_category.lower() != "all":
-        items = [p for p in items if p["risk_category"].lower() == risk_category.lower()]
-    if zone and zone.lower() != "all":
-        items = [p for p in items if p["zone"].lower() == zone.lower()]
-    if search:
-        q = search.strip().lower()
-        items = [p for p in items if q in p["transformer_id"].lower()]
-    return {"total": len(items), "items": items[offset : offset + limit]}
-
-
-@app.get("/api/transformers/{transformer_id}")
-def get_transformer(transformer_id: str) -> dict[str, Any]:
-    _ensure_loaded()
-    item = STATE.predictions_by_id.get(transformer_id.upper())
-    if not item:
-        raise HTTPException(status_code=404, detail=f"Transformer {transformer_id} not found")
-    return item
-
-
-@app.get("/api/priority-list")
-def get_priority_list(
-    include_medium: bool = Query(default=True),
-    limit: int = Query(default=50, ge=1, le=250),
-) -> dict[str, Any]:
-    _ensure_loaded()
-    allowed = {"Critical", "High", "Medium"} if include_medium else {"Critical", "High"}
-    filtered = [p for p in STATE.predictions if p["risk_category"] in allowed]
-    rows = [
-        {
-            "rank": p["rank"],
-            "transformer_id": p["transformer_id"],
-            "canonical_maint_id": p["canonical_maint_id"],
-            "location": p["functional_location_text"],
-            "zone": p["zone"],
-            "kva_rating": p["kva_rating"],
-            "risk_category": p["risk_category"],
-            "risk_score": p["risk_score"],
-            "prob_90d_pct": p["prob_90d_pct"],
-            "inspection_priority": p["inspection_priority"],
-            "recommended_action": p["headline_action"],
-            "components_to_inspect": p["recommendations"]["components_to_inspect"],
-            "detected_faults": p["explanation"]["extracted_faults"],
-        }
-        for p in filtered[:limit]
-    ]
-    return {"total": len(filtered), "items": rows}
-
-
-@app.get("/api/export/priority-list.csv")
-def export_priority_csv() -> StreamingResponse:
-    _ensure_loaded()
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(
-        [
-            "Rank",
-            "Transformer ID",
-            "Maint ID",
-            "Location",
-            "Zone",
-            "kVA Rating",
-            "Risk Category",
-            "Risk Score (0-100)",
-            "90-Day Failure Prob (%)",
-            "Inspection Priority",
-            "Recommended Action",
-            "Components to Inspect",
-            "Detected Faults",
-        ]
-    )
-    for p in STATE.predictions:
-        writer.writerow(
-            [
-                p["rank"],
-                p["transformer_id"],
-                p["canonical_maint_id"],
-                p["functional_location_text"],
-                p["zone"],
-                p["kva_rating"],
-                p["risk_category"],
-                p["risk_score"],
-                p["prob_90d_pct"],
-                p["inspection_priority"],
-                p["headline_action"],
-                "; ".join(p["recommendations"]["components_to_inspect"]),
-                "; ".join(p["explanation"]["extracted_faults"]),
-            ]
-        )
-    output.seek(0)
-    return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=tata_power_maintenance_priority_list.csv"},
-    )
-
-
-@app.get("/api/model-metrics")
-def get_model_metrics() -> dict[str, Any]:
-    _ensure_loaded()
-    return STATE.model_metrics
-
-
-@app.get("/api/eda")
-def get_eda() -> dict[str, Any]:
-    _ensure_loaded()
-    return STATE.eda_summary
-
-
-@app.post("/api/predict")
-def predict_custom(req: PredictRequest) -> dict[str, Any]:
-    _ensure_loaded()
-    note_lower = req.technician_note.lower()
-    parts_upper = (req.parts_serviced or "").upper()
-    flags = {k: int(bool(re.search(pat, note_lower))) for k, pat in {**PRECURSOR_PATTERNS, **OUTCOME_PATTERNS}.items()}
-    flags["part_oil"] = int(parts_upper == "TRANSFORMER OIL")
-    flags["part_breather"] = int(parts_upper == "BREATHER")
-    flags["part_silica_gel"] = int(parts_upper == "SILICA GEL")
-    flags["part_buchholz"] = int(parts_upper == "BUCHHOLTZ RELAY")
-    fault_tags = [label for k, label in FAULT_TAG_LABELS.items() if flags.get(k, 0) == 1]
-
-    is_small = int(req.kva_rating <= 100.0)
-    critical_parts = flags["part_oil"] + flags["part_buchholz"]
-    loading_stress = round(
-        min(
-            100.0,
-            (25.0 if req.kva_rating <= 63 else (15.0 if req.kva_rating <= 100 else 8.0))
-            + min(35.0, (req.corrective_count + req.breakdown_count * 2) * 10.0)
-            + min(20.0, req.max_repair_days * 1.2)
-            + (15.0 if req.preventive_count == 0 else 0.0)
-            + min(
-                15.0,
-                (flags["part_oil"] + flags["part_buchholz"] + flags["part_breather"] + flags["part_silica_gel"]) * 7.5,
-            ),
-        ),
-        2,
-    )
-
-    row_dict: dict[str, Any] = {
-        "kva_rating": req.kva_rating,
-        "is_small_kva_63_100": is_small,
-        "has_preventive_pm": int(req.preventive_count > 0),
-        "preventive_count": req.preventive_count,
-        "total_events_log": float(math.log1p(req.total_events)),
-        "max_repair_days": req.max_repair_days,
-        "unresolved_non_pm_count": req.unresolved_non_pm_count,
-        "nlp_tyco_box_cnt": flags["nlp_tyco_box"],
-        "nlp_oil_issue_cnt": flags["nlp_oil_issue"],
-        "nlp_cable_issue_cnt": flags["nlp_cable_issue"],
-        "part_breather_cnt": flags["part_breather"],
-        "part_silica_gel_cnt": flags["part_silica_gel"],
-        "loading_stress_index": loading_stress,
-        "breakdown_count": req.breakdown_count,
-        "corrective_count": req.corrective_count,
-        "critical_parts_cnt": critical_parts,
-        "part_oil_cnt": flags["part_oil"],
-        "part_buchholz_cnt": flags["part_buchholz"],
-        "nlp_burnt_cnt": flags["nlp_burnt"],
-        "nlp_failed_cnt": flags["nlp_failed"],
-        "nlp_dismantled_cnt": flags["nlp_dismantled"],
-        "active_span_days": float(max(0, 180 - req.days_since_last_event)),
-    }
-
-    prob_90d = _predict_prob_90d(row_dict)
-    risk_score = _compute_composite_risk_score(row_dict, prob_90d)
-    row_dict["risk_score"] = risk_score
-    expl_actions = build_explanation_and_actions(row_dict, {"fault_tags": fault_tags})
-
-    return {
-        "transformer_id": req.transformer_id,
-        "functional_location_text": req.functional_location_text,
-        "kva_rating": req.kva_rating,
-        "risk_score": risk_score,
-        "risk_category": expl_actions["risk_category"],
-        "prob_90d": round(prob_90d, 4),
-        "prob_90d_pct": round(prob_90d * 100.0, 1),
-        "inspection_priority": expl_actions["inspection_priority"],
-        "headline_action": expl_actions["headline_action"],
-        "loading_stress_index": loading_stress,
-        "explanation": expl_actions["explanation"],
-        "recommendations": expl_actions["recommendations"],
-    }
-
-
 def _filter_report_rows(
     days: Optional[int],
     start_date: Optional[str],
@@ -687,26 +363,48 @@ def _filter_report_rows(
     }
 
 
-@app.get("/api/reports/preview")
-def preview_report(
-    days: Optional[int] = Query(default=None, ge=1, le=3650),
-    start_date: Optional[str] = Query(default=None),
-    end_date: Optional[str] = Query(default=None),
-    risk_category: Optional[str] = Query(default="All"),
-    notification_type: Optional[str] = Query(default="All"),
-) -> dict[str, Any]:
-    return _filter_report_rows(days, start_date, end_date, risk_category, notification_type)
+def _build_priority_csv() -> str:
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(
+        [
+            "Rank",
+            "Transformer ID",
+            "Maint ID",
+            "Location",
+            "Zone",
+            "kVA Rating",
+            "Risk Category",
+            "Risk Score (0-100)",
+            "90-Day Failure Prob (%)",
+            "Inspection Priority",
+            "Recommended Action",
+            "Components to Inspect",
+            "Detected Faults",
+        ]
+    )
+    for p in STATE.predictions:
+        writer.writerow(
+            [
+                p["rank"],
+                p["transformer_id"],
+                p["canonical_maint_id"],
+                p["functional_location_text"],
+                p["zone"],
+                p["kva_rating"],
+                p["risk_category"],
+                p["risk_score"],
+                p["prob_90d_pct"],
+                p["inspection_priority"],
+                p["headline_action"],
+                "; ".join(p["recommendations"]["components_to_inspect"]),
+                "; ".join(p["explanation"]["extracted_faults"]),
+            ]
+        )
+    return output.getvalue()
 
 
-@app.get("/api/reports/export.csv")
-def export_filtered_report_csv(
-    days: Optional[int] = Query(default=None, ge=1, le=3650),
-    start_date: Optional[str] = Query(default=None),
-    end_date: Optional[str] = Query(default=None),
-    risk_category: Optional[str] = Query(default="All"),
-    notification_type: Optional[str] = Query(default="All"),
-) -> StreamingResponse:
-    report = _filter_report_rows(days, start_date, end_date, risk_category, notification_type)
+def _build_report_csv(report: dict[str, Any]) -> str:
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(
@@ -750,11 +448,291 @@ def export_filtered_report_csv(
                 r["recommended_action"],
             ]
         )
-    output.seek(0)
-    win = report["active_window"]
-    fname = f"tata_power_report_{win['start']}_to_{win['end']}.csv"
-    return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={fname}"},
-    )
+    return output.getvalue()
+
+
+class handler(BaseHTTPRequestHandler):
+    def _send_json(self, data: Any, status: int = 200) -> None:
+        body = json.dumps(data).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_csv(self, csv_text: str, filename: str) -> None:
+        body = csv_text.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", f"attachment; filename={filename}")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
+
+    def do_GET(self) -> None:
+        _ensure_loaded()
+        parsed = urlparse(self.path)
+        path = parsed.path
+        qs = parse_qs(parsed.query)
+
+        if path == "/api/health":
+            return self._send_json(
+                {
+                    "status": "ok",
+                    "service": "tata-power-predictive-maintenance",
+                    "last_updated": STATE.last_updated,
+                    "live_events_logged": len(STATE.live_events),
+                }
+            )
+
+        if path == "/api/summary":
+            total = len(STATE.predictions)
+            counts = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0}
+            for p in STATE.predictions:
+                counts[p["risk_category"]] = counts.get(p["risk_category"], 0) + 1
+            pcts = {k: round((v / total) * 100.0, 1) if total else 0.0 for k, v in counts.items()}
+            high_or_critical = counts["Critical"] + counts["High"]
+
+            zone_risk: dict[str, dict[str, Any]] = {}
+            for p in STATE.predictions:
+                z = p["zone"]
+                if z not in zone_risk:
+                    zone_risk[z] = {"zone": z, "total": 0, "critical_high": 0, "avg_risk": 0.0, "_sum": 0.0}
+                zone_risk[z]["total"] += 1
+                zone_risk[z]["_sum"] += p["risk_score"]
+                if p["risk_category"] in ("Critical", "High"):
+                    zone_risk[z]["critical_high"] += 1
+            zone_list = []
+            for z_info in zone_risk.values():
+                z_info["avg_risk"] = round(z_info["_sum"] / z_info["total"], 1)
+                del z_info["_sum"]
+                zone_list.append(z_info)
+            zone_list.sort(key=lambda x: (x["critical_high"], x["avg_risk"]), reverse=True)
+
+            return self._send_json(
+                {
+                    "total_transformers": total,
+                    "total_records": STATE.eda_summary["total_records"] + len(STATE.live_events),
+                    "live_events_logged": len(STATE.live_events),
+                    "last_updated": STATE.last_updated,
+                    "date_range": STATE.eda_summary["date_range"],
+                    "risk_counts": counts,
+                    "risk_percentages": pcts,
+                    "high_or_critical_count": high_or_critical,
+                    "high_or_critical_pct": round((high_or_critical / total) * 100.0, 1) if total else 0.0,
+                    "best_model": STATE.model_metrics["best_model"],
+                    "best_model_roc_auc": STATE.model_metrics["models"][0]["roc_auc"],
+                    "top_risk_transformers": STATE.predictions[:5],
+                    "zone_risk_breakdown": zone_list,
+                }
+            )
+
+        if path == "/api/transformers":
+            risk_cat = qs.get("risk_category", [None])[0]
+            zone = qs.get("zone", [None])[0]
+            search = qs.get("search", [None])[0]
+            limit = int(qs.get("limit", ["250"])[0])
+            offset = int(qs.get("offset", ["0"])[0])
+            items = STATE.predictions
+            if risk_cat and risk_cat.lower() != "all":
+                items = [p for p in items if p["risk_category"].lower() == risk_cat.lower()]
+            if zone and zone.lower() != "all":
+                items = [p for p in items if p["zone"].lower() == zone.lower()]
+            if search:
+                q = search.strip().lower()
+                items = [p for p in items if q in p["transformer_id"].lower()]
+            return self._send_json({"total": len(items), "items": items[offset : offset + limit]})
+
+        if path.startswith("/api/transformers/"):
+            dtr_id = path.split("/api/transformers/", 1)[1].strip().upper()
+            item = STATE.predictions_by_id.get(dtr_id)
+            if not item:
+                return self._send_json({"detail": f"Transformer {dtr_id} not found"}, status=404)
+            return self._send_json(item)
+
+        if path == "/api/priority-list":
+            include_med = qs.get("include_medium", ["true"])[0].lower() != "false"
+            limit = int(qs.get("limit", ["50"])[0])
+            allowed = {"Critical", "High", "Medium"} if include_med else {"Critical", "High"}
+            filtered = [p for p in STATE.predictions if p["risk_category"] in allowed]
+            rows = [
+                {
+                    "rank": p["rank"],
+                    "transformer_id": p["transformer_id"],
+                    "canonical_maint_id": p["canonical_maint_id"],
+                    "location": p["functional_location_text"],
+                    "zone": p["zone"],
+                    "kva_rating": p["kva_rating"],
+                    "risk_category": p["risk_category"],
+                    "risk_score": p["risk_score"],
+                    "prob_90d_pct": p["prob_90d_pct"],
+                    "inspection_priority": p["inspection_priority"],
+                    "recommended_action": p["headline_action"],
+                    "components_to_inspect": p["recommendations"]["components_to_inspect"],
+                    "detected_faults": p["explanation"]["extracted_faults"],
+                }
+                for p in filtered[:limit]
+            ]
+            return self._send_json({"total": len(filtered), "items": rows})
+
+        if path == "/api/export/priority-list.csv":
+            return self._send_csv(_build_priority_csv(), "tata_power_maintenance_priority_list.csv")
+
+        if path == "/api/model-metrics":
+            return self._send_json(STATE.model_metrics)
+
+        if path == "/api/eda":
+            return self._send_json(STATE.eda_summary)
+
+        if path == "/api/reports/preview":
+            days_raw = qs.get("days", [None])[0]
+            days = int(days_raw) if days_raw else None
+            start_date = qs.get("start_date", [None])[0]
+            end_date = qs.get("end_date", [None])[0]
+            risk_cat = qs.get("risk_category", ["All"])[0]
+            notif_type = qs.get("notification_type", ["All"])[0]
+            return self._send_json(_filter_report_rows(days, start_date, end_date, risk_cat, notif_type))
+
+        if path == "/api/reports/export.csv":
+            days_raw = qs.get("days", [None])[0]
+            days = int(days_raw) if days_raw else None
+            start_date = qs.get("start_date", [None])[0]
+            end_date = qs.get("end_date", [None])[0]
+            risk_cat = qs.get("risk_category", ["All"])[0]
+            notif_type = qs.get("notification_type", ["All"])[0]
+            report = _filter_report_rows(days, start_date, end_date, risk_cat, notif_type)
+            win = report["active_window"]
+            return self._send_csv(_build_report_csv(report), f"tata_power_report_{win['start']}_to_{win['end']}.csv")
+
+        return self._send_json({"detail": "Not found"}, status=404)
+
+    def do_POST(self) -> None:
+        _ensure_loaded()
+        parsed = urlparse(self.path)
+        path = parsed.path
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        body = json.loads(raw.decode("utf-8"))
+
+        if path == "/api/events":
+            ev = {
+                "transformer_id": str(body.get("transformer_id", "DTR-020")).strip().upper(),
+                "functional_location_text": body.get("functional_location_text"),
+                "kva_rating": float(body.get("kva_rating", 250.0)),
+                "notification_type": str(body.get("notification_type", "Corrective Maintenance")),
+                "technician_note": str(body.get("technician_note", "")),
+                "parts_serviced": body.get("parts_serviced"),
+                "repair_days": float(body.get("repair_days", 0.0)),
+                "date": datetime.now().strftime("%Y-%m-%d"),
+            }
+            STATE.live_events.append(ev)
+            try:
+                target_path = TMP_EVENTS_PATH if os.environ.get("VERCEL") else BASE_EVENTS_PATH
+                with open(target_path, "w", encoding="utf-8") as f:
+                    json.dump(STATE.live_events, f, indent=2)
+            except OSError:
+                pass
+            updated = _apply_live_event_in_memory(ev)
+            _rerank_predictions()
+            STATE.last_updated = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+            return self._send_json(
+                {
+                    "status": "logged",
+                    "last_updated": STATE.last_updated,
+                    "transformer": STATE.predictions_by_id[updated["transformer_id"]],
+                }
+            )
+
+        if path == "/api/predict":
+            kva = float(body.get("kva_rating", 63.0))
+            total_events = int(body.get("total_events", 3))
+            breakdown_count = int(body.get("breakdown_count", 0))
+            corrective_count = int(body.get("corrective_count", 2))
+            preventive_count = int(body.get("preventive_count", 0))
+            max_repair_days = float(body.get("max_repair_days", 8.0))
+            days_since_last = int(body.get("days_since_last_event", 15))
+            unresolved = int(body.get("unresolved_non_pm_count", 0))
+            note_lower = str(body.get("technician_note", "")).lower()
+            parts_upper = str(body.get("parts_serviced") or "").upper()
+
+            flags = {k: int(bool(re.search(pat, note_lower))) for k, pat in {**PRECURSOR_PATTERNS, **OUTCOME_PATTERNS}.items()}
+            flags["part_oil"] = int(parts_upper == "TRANSFORMER OIL")
+            flags["part_breather"] = int(parts_upper == "BREATHER")
+            flags["part_silica_gel"] = int(parts_upper == "SILICA GEL")
+            flags["part_buchholz"] = int(parts_upper == "BUCHHOLTZ RELAY")
+            fault_tags = [label for k, label in FAULT_TAG_LABELS.items() if flags.get(k, 0) == 1]
+
+            is_small = int(kva <= 100.0)
+            critical_parts = flags["part_oil"] + flags["part_buchholz"]
+            loading_stress = round(
+                min(
+                    100.0,
+                    (25.0 if kva <= 63 else (15.0 if kva <= 100 else 8.0))
+                    + min(35.0, (corrective_count + breakdown_count * 2) * 10.0)
+                    + min(20.0, max_repair_days * 1.2)
+                    + (15.0 if preventive_count == 0 else 0.0)
+                    + min(
+                        15.0,
+                        (flags["part_oil"] + flags["part_buchholz"] + flags["part_breather"] + flags["part_silica_gel"]) * 7.5,
+                    ),
+                ),
+                2,
+            )
+
+            row_dict: dict[str, Any] = {
+                "kva_rating": kva,
+                "is_small_kva_63_100": is_small,
+                "has_preventive_pm": int(preventive_count > 0),
+                "preventive_count": preventive_count,
+                "total_events_log": float(math.log1p(total_events)),
+                "max_repair_days": max_repair_days,
+                "unresolved_non_pm_count": unresolved,
+                "nlp_tyco_box_cnt": flags["nlp_tyco_box"],
+                "nlp_oil_issue_cnt": flags["nlp_oil_issue"],
+                "nlp_cable_issue_cnt": flags["nlp_cable_issue"],
+                "part_breather_cnt": flags["part_breather"],
+                "part_silica_gel_cnt": flags["part_silica_gel"],
+                "loading_stress_index": loading_stress,
+                "breakdown_count": breakdown_count,
+                "corrective_count": corrective_count,
+                "critical_parts_cnt": critical_parts,
+                "part_oil_cnt": flags["part_oil"],
+                "part_buchholz_cnt": flags["part_buchholz"],
+                "nlp_burnt_cnt": flags["nlp_burnt"],
+                "nlp_failed_cnt": flags["nlp_failed"],
+                "nlp_dismantled_cnt": flags["nlp_dismantled"],
+                "active_span_days": float(max(0, 180 - days_since_last)),
+            }
+
+            prob_90d = _predict_prob_90d(row_dict)
+            risk_score = _compute_composite_risk_score(row_dict, prob_90d)
+            row_dict["risk_score"] = risk_score
+            expl_actions = build_explanation_and_actions(row_dict, {"fault_tags": fault_tags})
+
+            return self._send_json(
+                {
+                    "transformer_id": body.get("transformer_id", "DTR-NEW"),
+                    "functional_location_text": body.get("functional_location_text", "BCDD1 DLT SEC NEW SITE"),
+                    "kva_rating": kva,
+                    "risk_score": risk_score,
+                    "risk_category": expl_actions["risk_category"],
+                    "prob_90d": round(prob_90d, 4),
+                    "prob_90d_pct": round(prob_90d * 100.0, 1),
+                    "inspection_priority": expl_actions["inspection_priority"],
+                    "headline_action": expl_actions["headline_action"],
+                    "loading_stress_index": loading_stress,
+                    "explanation": expl_actions["explanation"],
+                    "recommendations": expl_actions["recommendations"],
+                }
+            )
+
+        return self._send_json({"detail": "Not found"}, status=404)
